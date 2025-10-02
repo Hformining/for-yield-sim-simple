@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ForYield – Simulateur BTC & APY (Dark)</title>
+  <style>
+    :root{
+      --bg:#f8fafc;        /* light */
+      --fg:#0f172a;
+      --card:#ffffff;
+      --muted:#64748b;
+      --primary:#0E2A47;    /* navy */
+      --accent:#00C2A8;     /* teal */
+      --lineInvested:#94A3B8;
+    }
+    .dark{
+      --bg:#0B1220;
+      --fg:#e2e8f0;
+      --card:#0f172a;
+      --muted:#94a3b8;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--fg);font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,"Helvetica Neue",Arial,"Noto Sans",sans-serif}
+    .container{max-width:1100px;margin:0 auto;padding:24px}
+    h1{margin:0 0 8px;font-weight:600}
+    h2{margin:0 0 12px;font-weight:600}
+    .row{display:grid;grid-template-columns:1fr;gap:16px}
+    @media(min-width:900px){.row{grid-template-columns:1fr 1fr}}
+    .card{background:var(--card);border:1px solid rgba(148,163,184,.2);border-radius:16px;padding:16px}
+    label{font-size:14px;display:flex;flex-direction:column;gap:6px}
+    input{padding:10px;border-radius:10px;border:1px solid rgba(148,163,184,.5);background:var(--card);color:var(--fg)}
+    .kpis{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+    .kpi{background:var(--card);border:1px solid rgba(0,194,168,.4);border-radius:16px;padding:16px}
+    .muted{color:var(--muted);font-size:12px}
+    .button{border:1px solid rgba(148,163,184,.5);padding:8px 12px;border-radius:10px;background:transparent;color:var(--fg);cursor:pointer}
+    table{width:100%;border-collapse:collapse;font-size:14px}
+    th,td{padding:8px 10px;border-top:1px solid rgba(148,163,184,.2)}
+    .flex{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+    .spacer{height:8px}
+  </style>
+  <!-- React + ReactDOM UMD -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <!-- Recharts UMD -->
+  <script src="https://unpkg.com/recharts/umd/Recharts.min.js"></script>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="text/javascript">
+    const { useMemo, useState } = React;
+    const {
+      LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend
+    } = Recharts;
+
+    const clamp = (v, min, max) => Math.min(Math.max(Number.isFinite(v)?v:0, min), max);
+    const fmt0 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+    const fmt2 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+    const apyToMonthly = (apy) => Math.pow(1+apy, 1/12) - 1;
+    const annualToMonthlyGrowth = (annual) => {
+      const base = 1 + annual;
+      if (base <= 0.000001) return -0.999999;
+      return Math.pow(base, 1/12) - 1;
+    };
+
+    function App(){
+      const [isDark, setIsDark] = useState(false);
+      const [initialCapital, setInitialCapital] = useState(100000);
+      const [monthlyContribution, setMonthlyContribution] = useState(2000);
+      const [years, setYears] = useState(5);
+      const [btcStartPrice, setBtcStartPrice] = useState(60000);
+      const [btcAnnualApp, setBtcAnnualApp] = useState(10);
+      const [yieldApyPct, setYieldApyPct] = useState(6);
+      const [exitFeePct, setExitFeePct] = useState(0.0);
+
+      const months = years * 12;
+
+      const res = useMemo(()=>{
+        const rPriceMonth = annualToMonthlyGrowth(btcAnnualApp/100);
+        const rYieldMonth = apyToMonthly(yieldApyPct/100);
+        const exitFee = clamp(exitFeePct/100,0,1);
+
+        const priceSeries = Array.from({length: months+1}, (_,k)=> btcStartPrice*Math.pow(1+rPriceMonth,k));
+
+        let investedGross = initialCapital;
+        let btcNoYield = initialCapital / btcStartPrice;
+        let btcWithYield = btcNoYield;
+        const rows = [];
+        rows.push({
+          month:0,
+          btcPrice: priceSeries[0],
+          btcUnits: btcWithYield,
+          value: btcWithYield*priceSeries[0],
+          investedGross
+        });
+        for(let k=1;k<=months;k++){
+          btcWithYield *= 1 + rYieldMonth;
+          const priceK = priceSeries[k];
+          if(monthlyContribution>0){
+            investedGross += monthlyContribution;
+            const btcFromContribution = monthlyContribution/priceK;
+            btcNoYield += btcFromContribution;
+            btcWithYield += btcFromContribution;
+          }
+          rows.push({
+            month:k,
+            btcPrice:priceK,
+            btcUnits:btcWithYield,
+            value:btcWithYield*priceK,
+            investedGross
+          });
+        }
+        const finalPriceGross = priceSeries[months];
+        const finalUnitsGross = btcWithYield;
+        const grossFinalValue = finalUnitsGross*finalPriceGross;
+        const exitFeeEUR = exitFee * grossFinalValue;
+        const finalNetValue = grossFinalValue - exitFeeEUR;
+        const extraUnitsFromYield = Math.max(finalUnitsGross - btcNoYield, 0);
+        const yieldValueComponent = extraUnitsFromYield * finalPriceGross;
+
+        return {
+          rows, finalNetValue, grossFinalValue, investedGross, exitFeeEUR, yieldValueComponent
+        };
+      }, [btcAnnualApp, btcStartPrice, exitFeePct, initialCapital, months, monthlyContribution, yieldApyPct]);
+
+      React.useEffect(()=>{
+        document.documentElement.className = isDark ? 'dark' : '';
+      }, [isDark]);
+
+      return React.createElement("div", {className:"container"},
+        React.createElement("div", {className:"flex"},
+          React.createElement("div", null,
+            React.createElement("h1", {style:{color:"var(--primary)"}}, "BTC Growth + ForYield Interest Simulator"),
+            React.createElement("div", {className:"muted"}, "Modélisez l'évolution du capital avec appréciation/dépréciation du BTC, APY ForYield et frais de sortie.")
+          ),
+          React.createElement("button", {className:"button", onClick:()=>setIsDark(v=>!v)},
+            isDark ? "☾ Mode sombre" : "☀ Mode clair"
+          )
+        ),
+        React.createElement("div", {className:"spacer"}),
+        React.createElement("div", {className:"row"},
+          React.createElement("div", {className:"card"},
+            React.createElement("h2", {style:{color:"var(--primary)"}}, "Paramètres"),
+            React.createElement("div", {className:"row", style:{gridTemplateColumns:"1fr 1fr"}},
+              React.createElement("label", null, "Capital initial (€)",
+                React.createElement("input", {type:"number", value:initialCapital, onChange:e=>setInitialCapital(clamp(parseFloat(e.target.value||"0"),0,1e12))})
+              ),
+              React.createElement("label", null, "Versement mensuel (€)",
+                React.createElement("input", {type:"number", value:monthlyContribution, onChange:e=>setMonthlyContribution(clamp(parseFloat(e.target.value||"0"),0,1e10))})
+              ),
+              React.createElement("label", null, "Horizon (années)",
+                React.createElement("input", {type:"number", value:years, onChange:e=>setYears(clamp(parseInt(e.target.value||"0"),1,50))})
+              ),
+              React.createElement("label", null, "Prix BTC de départ (€)",
+                React.createElement("input", {type:"number", value:btcStartPrice, onChange:e=>setBtcStartPrice(clamp(parseFloat(e.target.value||"0"),1,1e9))})
+              ),
+              React.createElement("label", null, "Appréciation BTC annuelle (%)",
+                React.createElement("input", {type:"number", value:btcAnnualApp, onChange:e=>setBtcAnnualApp(clamp(parseFloat(e.target.value||"0"),-99,500))})
+              ),
+              React.createElement("label", null, "Rendement APY ForYield (%)",
+                React.createElement("input", {type:"number", value:yieldApyPct, onChange:e=>setYieldApyPct(clamp(parseFloat(e.target.value||"0"),0,100))})
+              )
+            ),
+            React.createElement("h2", {style:{color:"var(--primary)", marginTop:"12px"}}, "Frais"),
+            React.createElement("div", {className:"row", style:{gridTemplateColumns:"1fr 1fr 1fr"}},
+              React.createElement("label", null, "Frais de sortie (%)",
+                React.createElement("input", {type:"number", value:exitFeePct, onChange:e=>setExitFeePct(clamp(parseFloat(e.target.value||"0"),0,20))})
+              )
+            ),
+            React.createElement("div", {className:"muted", style:{marginTop:"8px"}},
+              "Hypothèses : rendement composé mensuellement ; contributions converties au prix du mois ; croissance du prix BTC géométrique. Frais de sortie en fin d'horizon."
+            )
+          ),
+          React.createElement("div", {className:"kpis"},
+            React.createElement("div", {className:"kpi"},
+              React.createElement("div", {className:"muted"},"Valeur finale après frais"),
+              React.createElement("div", {style:{fontSize:"22px", fontWeight:600, color:"var(--primary)"}}, "€ ", fmt0.format(res.finalNetValue))
+            ),
+            React.createElement("div", {className:"card"},
+              React.createElement("div", {className:"muted"},"Valeur finale brute"),
+              React.createElement("div", {style:{fontSize:"22px", fontWeight:600}}, "€ ", fmt0.format(res.grossFinalValue))
+            ),
+            React.createElement("div", {className:"card"},
+              React.createElement("div", {className:"muted"},"Total investi"),
+              React.createElement("div", {style:{fontSize:"22px", fontWeight:600}}, "€ ", fmt0.format(res.investedGross))
+            ),
+            React.createElement("div", {className:"card"},
+              React.createElement("div", {className:"muted"},"Frais de sortie"),
+              React.createElement("div", {style:{fontSize:"22px", fontWeight:600}}, "€ ", fmt0.format(res.exitFeeEUR))
+            ),
+            React.createElement("div", {className:"card", style:{gridColumn:"span 2"}},
+              React.createElement("div", {className:"muted"},"Valeur due au rendement (unités BTC en plus)"),
+              React.createElement("div", {style:{fontSize:"18px", fontWeight:600}}, "€ ", fmt0.format(res.yieldValueComponent))
+            )
+          )
+        ),
+        React.createElement("div", {className:"spacer"}),
+        React.createElement("div", {className:"card"},
+          React.createElement("h2", {style:{color:"var(--primary)"}}, "Évolution du portefeuille (brut)"),
+          React.createElement("div", {style:{width:"100%", height:"320px"}},
+            React.createElement(ResponsiveContainer, {width:"100%", height:"100%"},
+              React.createElement(LineChart, {data:res.rows},
+                React.createElement(CartesianGrid, {strokeDasharray:"3 3"}),
+                React.createElement(XAxis, {dataKey:"month"}),
+                React.createElement(YAxis, {yAxisId:"left"}),
+                React.createElement(Tooltip, {formatter:(v,name)=>{
+                  if(name==="value") return ["€ "+fmt0.format(Number(v)),"Valeur brute"];
+                  if(name==="btcPrice") return ["€ "+fmt2.format(Number(v)),"Prix BTC"];
+                  if(name==="btcUnits") return [fmt2.format(Number(v))+" BTC","Unités BTC"];
+                  if(name==="investedGross") return ["€ "+fmt0.format(Number(v)),"Investi"];
+                  return [v,name];
+                }}),
+                React.createElement(Legend, null),
+                React.createElement(Line, {yAxisId:"left", type:"monotone", dataKey:"value", name:"Valeur brute (€)", dot:false, strokeWidth:2, stroke:"var(--primary)"}),
+                React.createElement(Line, {yAxisId:"left", type:"monotone", dataKey:"btcPrice", name:"Prix BTC (€)", dot:false, strokeDasharray:"6 4", stroke:"var(--accent)"}),
+                React.createElement(Line, {yAxisId:"left", type:"monotone", dataKey:"investedGross", name:"Investi (€)", dot:false, strokeDasharray:"2 4", stroke:"var(--lineInvested)"})
+              )
+            )
+          )
+        ),
+        React.createElement("div", {className:"spacer"}),
+        React.createElement("div", {className:"card"},
+          React.createElement("h2", {style:{color:"var(--primary)"}}, "Tableau (aperçu)"),
+          React.createElement("div", {style:{overflowX:"auto"}},
+            React.createElement("table", null,
+              React.createElement("thead", null,
+                React.createElement("tr", {className:"muted"},
+                  React.createElement("th", null, "Mois"),
+                  React.createElement("th", null, "Prix BTC (€)"),
+                  React.createElement("th", null, "Unités BTC"),
+                  React.createElement("th", null, "Valeur brute (€)"),
+                  React.createElement("th", null, "Investi (€)")
+                )
+              ),
+              React.createElement("tbody", null,
+                res.rows.slice(0,24).map(r=>React.createElement("tr", {key:r.month},
+                  React.createElement("td", null, r.month),
+                  React.createElement("td", null, "€ ", fmt2.format(r.btcPrice)),
+                  React.createElement("td", null, fmt2.format(r.btcUnits)),
+                  React.createElement("td", null, "€ ", fmt0.format(r.value)),
+                  React.createElement("td", null, "€ ", fmt0.format(r.investedGross))
+                ))
+              )
+            ),
+            React.createElement("div", {className:"muted", style:{marginTop:'6px'}}, "Affichage limité aux 24 premiers mois pour l'aperçu.")
+          )
+        ),
+        React.createElement("div", {className:"muted", style:{marginTop:'12px'}},
+          "* Simulation éducative. Ceci n'est pas un conseil en investissement."
+        )
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('app')).render(React.createElement(App));
+  </script>
+</body>
+</html>
